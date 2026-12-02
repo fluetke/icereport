@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e88e5">
+<title>Ice Warning Map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #panel {
+    position: absolute; top: 10px; left: 10px; z-index: 2; width: 270px; max-width: calc(100vw - 30px);
+    background: #fff; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.3); padding: 12px; font-size: 14px;
+  }
+  #panel h1 { font-size: 16px; margin: 0 0 6px; }
+  #panel p { margin: 4px 0 8px; color: #444; }
+  #panel button, #panel label.btn {
+    border: 1px solid #888; background: #f4f4f4; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 13px;
+  }
+  #panel button.active { background: #1e88e5; color: #fff; border-color: #1e88e5; }
+  #panel .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  #panel select { font-size: 13px; }
+  #count { color: #666; font-size: 12px; margin-top: 6px; }
+  .pin {
+    width: 28px; height: 28px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5);
+    display: flex; align-items: center; justify-content: center; font-size: 15px; cursor: pointer;
+  }
+  .pin.low { background: #fbc02d; } .pin.medium { background: #fb8c00; } .pin.high { background: #e53935; }
+  .adding .maplibregl-canvas { cursor: crosshair; }
+  .popup form { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+  .popup textarea { resize: vertical; }
+  .popup .danger { color: #c62828; }
+  .popup small { color: #666; }
+  .pin.pending { opacity: .6; border-style: dashed; }
+
+  /* --- mobile-first reporting UI --- */
+  :root { --safe-b: env(safe-area-inset-bottom, 0px); }
+  button { font-family: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  #menuBtn {
+    position: absolute; top: 10px; left: 10px; z-index: 3; width: 44px; height: 44px; font-size: 22px;
+    border: 0; border-radius: 8px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.3); cursor: pointer;
+  }
+  #panel { top: 62px; }
+  #panel.collapsed { display: none; }
+  #bar {
+    position: absolute; z-index: 2; left: 10px; right: 10px; bottom: calc(10px + var(--safe-b));
+    display: flex; gap: 8px; max-width: 480px; margin: 0 auto;
+  }
+  #reportBtn {
+    flex: 1; min-height: 64px; font-size: 20px; font-weight: 700; color: #fff; background: #e53935;
+    border: 0; border-radius: 14px; box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer;
+  }
+  #reportBtn:active { background: #b71c1c; }
+  #pickBtn {
+    width: 64px; min-height: 64px; font-size: 26px; background: #fff; border: 0; border-radius: 14px;
+    box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer;
+  }
+  /* keep the attribution visible above the action bar */
+  .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { margin-bottom: calc(84px + var(--safe-b)); }
+
+  #sheet {
+    position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto;
+    background: #fff; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 18px rgba(0,0,0,.35);
+    padding: 14px 14px calc(14px + var(--safe-b));
+  }
+  #sheet[hidden], #hint[hidden], #toast[hidden] { display: none; }
+  #sheet .head { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+  #sheetClose { border: 0; background: none; font-size: 24px; padding: 8px 12px; cursor: pointer; }
+  #posStatus { font-size: 13px; color: #555; margin: 2px 0 10px; }
+  #posStatus.warn { color: #c62828; }
+  .sev {
+    display: block; width: 100%; min-height: 64px; margin-bottom: 8px; font-size: 18px; font-weight: 600;
+    border: 0; border-radius: 12px; color: #000; cursor: pointer; text-align: left; padding: 0 16px;
+  }
+  .sev:disabled { opacity: .5; }
+  .sev.low { background: #fbc02d; } .sev.medium { background: #fb8c00; } .sev.high { background: #e53935; color: #fff; }
+  #sheet details { margin-top: 4px; }
+  #sheet summary { padding: 10px 0; cursor: pointer; }
+  #sheet textarea, #sheet input { width: 100%; box-sizing: border-box; font-size: 16px; margin-bottom: 6px; padding: 8px; }
+  #sheetPick { border: 0; background: none; color: #1e88e5; font-size: 14px; padding: 8px 0; cursor: pointer; }
+  #hint {
+    position: absolute; z-index: 4; top: 10px; left: 62px; right: 10px; background: #1e88e5; color: #fff;
+    border-radius: 8px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  #hint button { background: #fff; border: 0; border-radius: 6px; padding: 8px 12px; font-size: 14px; }
+  #toast {
+    position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); bottom: calc(90px + var(--safe-b));
+    background: rgba(30,30,30,.92); color: #fff; padding: 12px 16px; border-radius: 10px; max-width: 90vw; text-align: center;
+  }
+  .popup button { min-height: 44px; font-size: 15px; }
+  .maplibregl-ctrl-top-right .maplibregl-ctrl-group button { width: 40px; height: 40px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<button id="menuBtn" aria-label="Menu">☰</button>
+<div id="panel" class="collapsed">
+  <h1>🧊 Ice Warning Map</h1>
+  <p>Hit <b>Report ice HERE</b> to warn others at your GPS position, or 📌 to pick the spot on the map.</p>
+  <div class="row">
+    Hide reports older than
+    <select id="maxAge">
+      <option value="6">6 h</option>
+      <option value="12">12 h</option>
+      <option value="24" selected>24 h</option>
+      <option value="72">3 days</option>
+      <option value="0">never</option>
+    </select>
+  </div>
+  <div class="row">
+    <button id="exportBtn">Export</button>
+    <label class="btn" id="importLabel">Import<input id="importFile" type="file" accept="application/json" hidden></label>
+  </div>
+  <div id="count"></div>
+</div>
+
+<div id="bar">
+  <button id="reportBtn">🧊 Report ice HERE</button>
+  <button id="pickBtn" aria-label="Pick the spot on the map">📌</button>
+</div>
+
+<div id="hint" hidden><span>Tap the map where the ice is</span><button id="hintCancel">Cancel</button></div>
+
+<div id="sheet" hidden>
+  <div class="head"><b>How bad is the ice?</b><button id="sheetClose" aria-label="Cancel">✕</button></div>
+  <div id="posStatus"></div>
+  <div id="sevButtons"></div>
+  <details>
+    <summary>Add a note / your name (optional)</summary>
+    <textarea id="noteInput" rows="2" maxlength="300" placeholder="e.g. frozen puddle under the bridge"></textarea>
+    <input id="authorInput" maxlength="40" placeholder="Your name (optional)">
+  </details>
+  <button id="sheetPick" type="button">Wrong spot? Pick it on the map instead</button>
+</div>
+
+<div id="toast" hidden role="status"></div>
+
+<script>
+const SUPABASE_URL = 'https://aenjywpydqnnykczbqqn.supabase.co';
+// Publishable key (safe in the page; Row Level Security enforces access).
+// While empty, warnings are stored in this browser only.
+const SUPABASE_KEY = 'sb_publishable_3Zo3avnU3PPojs_DkUL_NQ_Pa8WRXcg';
+const db = SUPABASE_KEY ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+const STORAGE_KEY = 'iceWarnings.v1';
+const SEVERITY = {
+  low:    { icon: '❄️', label: 'Slippery spots' },
+  medium: { icon: '⚠️', label: 'Icy patch' },
+  high:   { icon: '⛔', label: 'Black ice / very dangerous' },
+};
+// Start view: Bremen; replaced by the user's location if permitted.
+const START = [8.8017, 53.0793];
+
+let reports = [];
+const markers = new Map();
+
+const map = new maplibregl.Map({
+  container: 'map',
+  center: START,
+  zoom: 12,
+  // OpenFreeMap vector tiles; the style carries the required OpenMapTiles/OSM attribution.
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+});
+map.addControl(new maplibregl.NavigationControl(), 'top-right');
+const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
+map.addControl(geolocate, 'top-right');
+
+function fromRow(r) {
+  return { id: r.id, lng: r.lng, lat: r.lat, severity: r.severity, note: r.note, author: r.author, time: Date.parse(r.created_at) };
+}
+function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(reports)); }
+
+async function loadReports() {
+  if (!db) {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; }
+  }
+  const { data, error } = await db.from('warnings').select('*').order('created_at', { ascending: false }).limit(1000);
+  if (error) { alert('Could not load warnings: ' + error.message); return []; }
+  return data.map(fromRow);
+}
+
+const PENDING_KEY = 'iceWarnings.pending';
+let pending = [];
+try { pending = JSON.parse(localStorage.getItem(PENDING_KEY)) || []; } catch { pending = []; }
+function savePending() { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); }
+const isPending = (id) => String(id).startsWith('pending-');
+
+// Returns 'sent' | 'queued' | 'failed'. Network failures (no error.code, i.e. the
+// server never answered) are queued and retried, so a report made with bad
+// mobile reception is not lost.
+async function addReport(r) {
+  if (!db) { reports.push({ ...r, id: newId(), time: Date.now() }); saveLocal(); render(); return 'sent'; }
+  const { data, error } = await db.from('warnings').insert(r).select().single();
+  if (!error) { upsertReport(fromRow(data)); return 'sent'; }
+  if (error.code) { alert('Could not save warning: ' + error.message); return 'failed'; }
+  const p = { ...r, id: 'pending-' + newId(), time: Date.now() };
+  pending.push(p); savePending(); upsertReport(p);
+  return 'queued';
+}
+
+let flushing = false;
+async function flushPending() {
+  if (!db || flushing || !pending.length) return;
+  flushing = true;
+  for (const p of [...pending]) {
+    const { id, time, ...row } = p;
+    const { data, error } = await db.from('warnings').insert({ ...row, created_at: new Date(time).toISOString() }).select().single();
+    if (error && !error.code) break; // still offline
+    pending = pending.filter(x => x.id !== id); savePending(); dropReport(id);
+    if (data) upsertReport(fromRow(data));
+  }
+  flushing = false;
+}
+
+async function removeReport(id) {
+  if (isPending(id)) { pending = pending.filter(x => x.id !== id); savePending(); dropReport(id); return; }
+  if (db) {
+    const { error } = await db.from('warnings').delete().eq('id', id);
+    if (error) { alert('Could not remove warning: ' + error.message); return; }
+  }
+  dropReport(id);
+  if (!db) saveLocal();
+}
+
+function upsertReport(r) {
+  if (!reports.some(x => x.id === r.id)) reports.push(r);
+  render();
+}
+function dropReport(id) { reports = reports.filter(x => x.id !== id); render(); }
+
+function subscribeRealtime() {
+  db.channel('warnings')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'warnings' }, p => upsertReport(fromRow(p.new)))
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'warnings' }, p => dropReport(p.old.id))
+    .subscribe();
+}
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function maxAgeMs() { return Number(document.getElementById('maxAge').value) * 3600e3; }
+function isVisible(r) { const m = maxAgeMs(); return m === 0 || Date.now() - r.time <= m; }
+function ago(t) {
+  const min = Math.round((Date.now() - t) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+// Report text is user input: always insert it as text, never as HTML.
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+
+function popupContent(r) {
+  const box = el('div', { className: 'popup' });
+  box.append(
+    el('b', {}, `${SEVERITY[r.severity].icon} ${SEVERITY[r.severity].label}`),
+    el('div', {}, r.note || '(no comment)'),
+    el('small', {}, `${r.author ? r.author + ' · ' : ''}${ago(r.time)}`),
+  );
+  const del = el('button', { className: 'danger', type: 'button' }, 'Ice is gone – remove');
+  del.onclick = () => removeReport(r.id);
+  box.append(el('br'), del);
+  return box;
+}
+
+function render() {
+  const visible = reports.filter(isVisible);
+  const visibleIds = new Set(visible.map(r => r.id));
+  for (const [id, m] of markers) if (!visibleIds.has(id)) { m.remove(); markers.delete(id); }
+  for (const r of visible) {
+    if (markers.has(r.id)) continue;
+    const pin = el('div', { className: `pin ${r.severity}${isPending(r.id) ? ' pending' : ''}` }, SEVERITY[r.severity].icon);
+    const marker = new maplibregl.Marker({ element: pin })
+      .setLngLat([r.lng, r.lat])
+      .setPopup(new maplibregl.Popup({ offset: 18 }).setDOMContent(popupContent(r)))
+      .addTo(map);
+    markers.set(r.id, marker);
+  }
+  document.getElementById('count').textContent = `${visible.length} active warning(s)` +
+    (reports.length > visible.length ? `, ${reports.length - visible.length} hidden (old)` : '') +
+    (db ? ' · shared' : ' · local only (no Supabase key set)') +
+    (pending.length ? ` · ${pending.length} waiting to send` : '');
+}
+
+const $ = (id) => document.getElementById(id);
+function toast(msg, ms = 3500) {
+  const t = $('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('no geolocation'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lng: p.coords.longitude, lat: p.coords.latitude, accuracy: p.coords.accuracy }),
+      reject,
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 },
+    );
+  });
+}
+
+// --- report sheet: GPS report = 2 taps (button, severity) ---
+let sheetPos = null;
+let busy = false;
+
+for (const [key, v] of Object.entries(SEVERITY)) {
+  const b = el('button', { className: `sev ${key}`, type: 'button' }, `${v.icon}  ${v.label}`);
+  b.onclick = () => submitReport(key);
+  $('sevButtons').append(b);
+}
+
+function openSheet(posPromise, source) {
+  stopPicking();
+  sheetPos = posPromise;
+  $('authorInput').value = localStorage.getItem('iceWarnings.author') || '';
+  $('noteInput').value = '';
+  const status = $('posStatus');
+  status.className = '';
+  status.textContent = '📍 Getting your position…';
+  $('sheet').hidden = false;
+  posPromise.then((p) => {
+    if (sheetPos !== posPromise) return;
+    status.textContent = source === 'map'
+      ? '📌 Spot picked on the map'
+      : `📍 Position found (±${Math.round(p.accuracy)} m)` + (p.accuracy > 100 ? ' – low accuracy, consider picking the spot on the map' : '');
+    map.easeTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) });
+  }).catch(() => {
+    if (sheetPos !== posPromise) return;
+    status.className = 'warn';
+    status.textContent = '⚠️ No GPS position – please pick the spot on the map.';
+  });
+}
+
+function closeSheet() { $('sheet').hidden = true; sheetPos = null; }
+
+async function submitReport(severity) {
+  if (busy || !sheetPos) return;
+  busy = true;
+  document.querySelectorAll('.sev').forEach(b => { b.disabled = true; });
+  try {
+    let pos;
+    try { pos = await sheetPos; } catch {
+      toast('No GPS position – tap the spot on the map');
+      closeSheet(); startPicking();
+      return;
+    }
+    const author = $('authorInput').value.trim();
+    localStorage.setItem('iceWarnings.author', author);
+    closeSheet();
+    const result = await addReport({ lng: pos.lng, lat: pos.lat, severity, note: $('noteInput').value.trim(), author });
+    navigator.vibrate?.(60);
+    if (result === 'sent') toast('✅ Warning sent – thanks!');
+    else if (result === 'queued') toast('📡 No signal – saved, will be sent automatically');
+  } finally {
+    busy = false;
+    document.querySelectorAll('.sev').forEach(b => { b.disabled = false; });
+  }
+}
+
+// --- picking a spot on the map ---
+let adding = false;
+function startPicking() {
+  closeSheet();
+  adding = true;
+  $('hint').hidden = false;
+  document.body.classList.add('adding');
+}
+function stopPicking() {
+  adding = false;
+  $('hint').hidden = true;
+  document.body.classList.remove('adding');
+}
+
+map.on('click', (e) => {
+  if (!adding) return;
+  openSheet(Promise.resolve({ lng: e.lngLat.lng, lat: e.lngLat.lat, accuracy: 0 }), 'map');
+});
+
+$('reportBtn').onclick = () => openSheet(getPosition(), 'gps');
+$('pickBtn').onclick = startPicking;
+$('sheetClose').onclick = closeSheet;
+$('sheetPick').onclick = startPicking;
+$('hintCancel').onclick = stopPicking;
+$('menuBtn').onclick = () => $('panel').classList.toggle('collapsed');
+$('panel').classList.toggle('collapsed', window.innerWidth < 700);
+
+window.addEventListener('online', flushPending);
+setInterval(flushPending, 15000);
+
+// Import only makes sense for the local-only mode.
+if (db) $('importLabel').hidden = true;
+$('maxAge').onchange = render;
+
+
+document.getElementById('exportBtn').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(reports, null, 2)], { type: 'application/json' }));
+  const a = el('a', { href: url, download: `ice-warnings-${new Date().toISOString().slice(0, 10)}.json` });
+  a.click(); URL.revokeObjectURL(url);
+};
+document.getElementById('importFile').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const incoming = JSON.parse(await file.text());
+    const known = new Set(reports.map(r => r.id));
+    let added = 0;
+    for (const r of incoming) {
+      const ok = r && typeof r.id === 'string' && Number.isFinite(r.lng) && Number.isFinite(r.lat) &&
+        Number.isFinite(r.time) && SEVERITY[r.severity];
+      if (!ok || known.has(r.id)) continue;
+      reports.push({ id: r.id, lng: r.lng, lat: r.lat, time: r.time, severity: r.severity,
+        note: String(r.note || '').slice(0, 300), author: String(r.author || '').slice(0, 40) });
+      added++;
+    }
+    saveLocal(); render(); alert(`Imported ${added} new warning(s).`);
+  } catch { alert('Could not read that file.'); }
+};
+
+map.on('load', async () => {
+  reports = [...await loadReports(), ...pending];
+  render();
+  if (db) { subscribeRealtime(); flushPending(); }
+  navigator.geolocation?.getCurrentPosition(p => map.jumpTo({ center: [p.coords.longitude, p.coords.latitude] }), () => {});
+});
+setInterval(render, 60000);
+</script>
+</body>
+</html>
